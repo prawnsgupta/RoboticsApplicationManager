@@ -65,14 +65,31 @@ class classproperty(property):
 
 def is_xserver_running(display):
     """
-    Check whether the X server is running on a given display.
+    Check whether an X server is actually running on a given display.
 
-    This function checks the existence of a Unix domain socket which X server
-    typically creates to communicate with clients. If the socket exists,
-    it is assumed that X server is running.s"""
+    The X server creates a Unix domain socket under /tmp/.X11-unix, but that
+    file can be left behind by an unclean shutdown, so its mere existence does
+    not prove a server is live. When available we confirm with `xdpyinfo`, which
+    only succeeds if a server answers on the display; if `xdpyinfo` is not
+    installed we fall back to the socket-existence check.
+    """
     display_number = display[1:]
     x_socket_path = os.path.join("/tmp/.X11-unix/", f"X{display_number}")
-    return os.path.exists(x_socket_path)
+    if not os.path.exists(x_socket_path):
+        return False
+    try:
+        result = subprocess.run(
+            ["xdpyinfo", "-display", display],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        return result.returncode == 0
+    except FileNotFoundError:
+        # xdpyinfo is not installed; fall back to socket existence.
+        return True
+    except subprocess.SubprocessError:
+        return False
 
 
 def wait_for_xserver(display, timeout=120):
@@ -89,7 +106,10 @@ def wait_for_xserver(display, timeout=120):
             print(f"Xserver on {display} is running!")
             return
         time.sleep(0.1)
-    print(f"Timeout: Xserver on {display} is not available after {timeout} seconds.")
+    raise TimeoutError(
+        f"X server on {display} did not start within {timeout} seconds "
+        f"(vncserver likely failed to launch; check for stale display locks)."
+    )
 
 
 def is_process_running(process_name):

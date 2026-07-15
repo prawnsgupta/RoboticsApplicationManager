@@ -19,6 +19,22 @@ class Vnc_server:
     threads: List[Any] = []
     running: bool = False
 
+    @staticmethod
+    def _clean_stale_display_cmd(display):
+        """Return a shell snippet that clears stale TurboVNC state for `display`.
+
+        An unclean shutdown can leave `/tmp/.X{n}-lock` and the X11 socket
+        `/tmp/.X11-unix/X{n}` behind. When that happens `vncserver` refuses to
+        start on that display, the RFB port never opens, and callers time out
+        waiting for it. Running this first guarantees a clean slate.
+        """
+        display_number = display.lstrip(":")
+        return (
+            f"/opt/TurboVNC/bin/vncserver -kill {display} >/dev/null 2>&1; "
+            f"rm -f /tmp/.X{display_number}-lock "
+            f"/tmp/.X11-unix/X{display_number} >/dev/null 2>&1; "
+        )
+
     def start_vnc(self, display, internal_port, external_port):
         """Start a VNC and noVNC server session.
 
@@ -29,6 +45,7 @@ class Vnc_server:
         """
         # Start X and VNC servers
         turbovnc_cmd = (
+            f"{self._clean_stale_display_cmd(display)}"
             f"export TVNC_WM=startlxde && "
             f"/opt/TurboVNC/bin/vncserver {display} "
             f"-geometry '1920x1080' -noreset "
@@ -77,6 +94,7 @@ class Vnc_server:
         """
         # Start X and VNC servers
         turbovnc_cmd = (
+            f"{self._clean_stale_display_cmd(display)}"
             f"export VGL_DISPLAY={dri_path} && "
             f"export TVNC_WM=startlxde && "
             f"/opt/TurboVNC/bin/vncserver {display} "
